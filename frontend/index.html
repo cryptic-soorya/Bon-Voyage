@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en" class="dark">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aegis Marine - Risk Intelligence</title>
+</head>
+
+<body>
+  <div id="root"></div>
+  <script>
+    window.addEventListener('error', (event) => {
+      document.body.innerHTML += `<div style="color:red; background:black; padding: 20px; z-index: 9999; position: absolute; top:0; left:0; width: 100%; height: 100vh;">
+          <h1>Global Error</h1>
+          <pre>${event.error ? event.error.stack : event.message}</pre>
+        </div>`;
+    });
+  </script>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
+</html>
