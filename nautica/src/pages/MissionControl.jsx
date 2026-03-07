@@ -1,12 +1,12 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useRef, Suspense } from 'react';
 import { motion } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, Activity, Navigation } from 'lucide-react';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { Sphere, Line, Html } from '@react-three/drei';
+import { Canvas, useFrame, useLoader } from '@react-three/fiber';
+import { Sphere, Html } from '@react-three/drei';
 import * as THREE from 'three';
 
-// --- 1. GEO-DATA & MATH HELPERS ---
+// --- 1. GEO-DATA & PROPER SPHERICAL MATH ---
 const PORTS = {
     "Houston, USA (Gulf)": { lat: 29.76, lng: -95.36 },
     "Rotterdam, NL (Europe)": { lat: 51.92, lng: 4.47 },
@@ -15,52 +15,58 @@ const PORTS = {
     "Suez, EG (Red Sea)": { lat: 30.58, lng: 32.26 },
 };
 
-// Converts Latitude/Longitude to 3D Sphere Coordinates
+// Converts Lat/Lng to Vector3 on a Sphere
 const latLongToVector3 = (lat, lng, radius = 2) => {
     const phi = (90 - lat) * (Math.PI / 180);
     const theta = (lng + 180) * (Math.PI / 180);
-    const x = -(radius * Math.sin(phi) * Math.cos(theta));
-    const z = (radius * Math.sin(phi) * Math.sin(theta));
-    const y = (radius * Math.cos(phi));
-    return new THREE.Vector3(x, y, z);
+    return new THREE.Vector3(
+        -(radius * Math.sin(phi) * Math.cos(theta)),
+        radius * Math.cos(phi),
+        radius * Math.sin(phi) * Math.sin(theta)
+    );
 };
 
 // --- 2. 3D COMPONENTS ---
 
-function AnimatedRoute({ start, end }) {
+function AnimatedGreatCircleRoute({ start, end }) {
     const lineRef = useRef();
     const [points, setPoints] = useState([]);
 
-    // Calculate the arc when start or end changes
+    // Mathematically perfect curves over a sphere
     useEffect(() => {
-        const vStart = latLongToVector3(start.lat, start.lng);
-        const vEnd = latLongToVector3(end.lat, end.lng);
-
-        // Find the midpoint and push it outwards to create an arc
-        const vMid = vStart.clone().add(vEnd).multiplyScalar(0.5);
+        const vStart = latLongToVector3(start.lat, start.lng, 2);
+        const vEnd = latLongToVector3(end.lat, end.lng, 2);
         const distance = vStart.distanceTo(vEnd);
-        vMid.normalize().multiplyScalar(2 + distance * 0.3); // Arc height
 
-        const curve = new THREE.QuadraticBezierCurve3(vStart, vMid, vEnd);
-        const curvePoints = curve.getPoints(100);
-        setPoints(curvePoints);
+        const curvePoints = [];
+        const segments = 60; // Smoothness of the line
 
-        // Reset draw animation
-        if (lineRef.current) {
-            lineRef.current.geometry.setDrawRange(0, 0);
+        for (let i = 0; i <= segments; i++) {
+            const t = i / segments;
+            // 1. Interpolate along the surface of the sphere
+            const pt = new THREE.Vector3().copy(vStart).lerp(vEnd, t).normalize();
+
+            // 2. Parabolic elevation based on distance (arcs higher for longer routes)
+            // 4 * t * (1 - t) creates a perfect parabola from 0 -> 1 -> 0
+            const elevation = 2 + (4 * t * (1 - t)) * (distance * 0.15);
+            pt.multiplyScalar(elevation);
+
+            curvePoints.push(pt);
         }
+
+        setPoints(curvePoints);
+        if (lineRef.current) lineRef.current.geometry.setDrawRange(0, 0);
     }, [start, end]);
 
-    // Animate the line drawing frame-by-frame
+    // Animate the line drawing
     const drawCount = useRef(0);
     useFrame(() => {
-        if (lineRef.current && drawCount.current < 100) {
-            drawCount.current += 1.5; // Speed of the line drawing
-            lineRef.current.geometry.setDrawRange(0, Math.min(100, Math.floor(drawCount.current)));
+        if (lineRef.current && drawCount.current < points.length) {
+            drawCount.current += 1.0; // Draw speed
+            lineRef.current.geometry.setDrawRange(0, Math.floor(drawCount.current));
         }
     });
 
-    // Reset animation counter when points change
     useEffect(() => { drawCount.current = 0; }, [points]);
 
     if (points.length === 0) return null;
@@ -75,64 +81,68 @@ function AnimatedRoute({ start, end }) {
                     itemSize={3}
                 />
             </bufferGeometry>
-            <lineBasicMaterial color="#00f0ff" linewidth={3} transparent opacity={0.8} />
+            <lineBasicMaterial color="#00f0ff" linewidth={4} transparent opacity={0.9} />
         </line>
     );
 }
 
-function HolographicGlobe({ startPoint, endPoint }) {
+function TexturedGlobe({ startPoint, endPoint }) {
     const groupRef = useRef();
 
-    // Smoothly rotate the globe to center on the midpoint of the route
+    // Using a brighter, more reliable Earth Night texture
+    const colorMap = useLoader(THREE.TextureLoader, 'https://unpkg.com/three-globe/example/img/earth-night.jpg');
+
     useFrame((state, delta) => {
         const midLat = (startPoint.lat + endPoint.lat) / 2;
         const midLng = (startPoint.lng + endPoint.lng) / 2;
-
-        // Convert lat/lng to target rotation angles
         const targetY = -midLng * (Math.PI / 180);
         const targetX = midLat * (Math.PI / 180);
 
-        // Smooth dampening (lerp) towards the target rotation
         groupRef.current.rotation.y = THREE.MathUtils.damp(groupRef.current.rotation.y, targetY, 3, delta);
         groupRef.current.rotation.x = THREE.MathUtils.damp(groupRef.current.rotation.x, targetX, 3, delta);
     });
 
     return (
         <group ref={groupRef}>
-            {/* Base Dark Earth Sphere */}
-            <Sphere args={[1.98, 64, 64]}>
-                <meshBasicMaterial color="#050a14" />
+            {/* Brighter Ambient Light specifically for the globe */}
+            <ambientLight intensity={2.5} />
+
+            <Sphere args={[1.99, 64, 64]}>
+                <meshStandardMaterial
+                    map={colorMap}
+                    color="#aaddff"
+                    roughness={0.6}
+                />
             </Sphere>
 
-            {/* Cyber Wireframe Overlay */}
-            <Sphere args={[2, 32, 32]}>
-                <meshBasicMaterial color="#00f0ff" wireframe transparent opacity={0.15} />
+            <Sphere args={[2.02, 32, 32]}>
+                <meshBasicMaterial color="#00f0ff" transparent opacity={0.08} />
             </Sphere>
 
-            {/* Start Point Marker */}
+            {/* ORIGIN MARKER - Fixed Scaling */}
             <mesh position={latLongToVector3(startPoint.lat, startPoint.lng, 2.01)}>
-                <sphereGeometry args={[0.04, 16, 16]} />
+                <sphereGeometry args={[0.02, 16, 16]} />
                 <meshBasicMaterial color="#00ff66" />
-                <Html distanceFactor={15}>
-                    <div className="text-[#00ff66] font-mono text-xs bg-black/50 px-2 py-1 rounded border border-[#00ff66]/30 backdrop-blur-md">
+                {/* ADDED transform, center, and reduced distanceFactor */}
+                <Html transform center distanceFactor={2.5}>
+                    <div className="text-[#00ff66] font-mono text-[8px] bg-black/80 px-2 py-0.5 rounded border border-[#00ff66]/50 whitespace-nowrap tracking-widest mt-6">
                         ORIGIN
                     </div>
                 </Html>
             </mesh>
 
-            {/* End Point Marker */}
+            {/* TARGET MARKER - Fixed Scaling */}
             <mesh position={latLongToVector3(endPoint.lat, endPoint.lng, 2.01)}>
-                <sphereGeometry args={[0.04, 16, 16]} />
+                <sphereGeometry args={[0.02, 16, 16]} />
                 <meshBasicMaterial color="#ff003c" />
-                <Html distanceFactor={15}>
-                    <div className="text-[#ff003c] font-mono text-xs bg-black/50 px-2 py-1 rounded border border-[#ff003c]/30 backdrop-blur-md">
+                <Html transform center distanceFactor={2.5}>
+                    <div className="text-[#ff003c] font-mono text-[8px] bg-black/80 px-2 py-0.5 rounded border border-[#ff003c]/50 whitespace-nowrap tracking-widest mt-6">
                         TARGET
                     </div>
                 </Html>
             </mesh>
 
-            {/* The Animated Line */}
-            <AnimatedRoute start={startPoint} end={endPoint} />
+            <AnimatedGreatCircleRoute start={startPoint} end={endPoint} />
         </group>
     );
 }
@@ -144,8 +154,7 @@ export default function MissionControl() {
     const [calculating, setCalculating] = useState(false);
     const [basePrice, setBasePrice] = useState(0);
 
-    // UI State
-    const [cargoValue, setCargoValue] = useState(150); // Now dynamic!
+    const [cargoValue, setCargoValue] = useState(150);
     const [startName, setStartName] = useState("Shanghai, CN (Asia)");
     const [endName, setEndName] = useState("Houston, USA (Gulf)");
 
@@ -153,16 +162,12 @@ export default function MissionControl() {
         setCalculating(true);
         setBasePrice(0);
 
-        // Fake complex AI loading delay
         setTimeout(() => {
             setCalculating(false);
-
-            // Calculate fake logic based on risk zones
-            let target = (cargoValue * 250); // Base math based on cargo
+            let target = (cargoValue * 250);
             if (endName.includes('Red Sea') || startName.includes('Red Sea')) target += 40000;
             if (endName.includes('Gulf') || startName.includes('Gulf')) target += 15000;
 
-            // Animate price counter up
             let current = 0;
             const step = target / 30;
             const interval = setInterval(() => {
@@ -180,13 +185,13 @@ export default function MissionControl() {
     return (
         <motion.div initial={{ x: '-100%' }} animate={{ x: 0 }} exit={{ x: '100%' }} transition={{ type: 'spring', damping: 25 }} className="w-full h-full flex">
 
-            {/* LEFT PANEL: Mission Parameters Form */}
-            <div className="w-[450px] h-full glass-panel p-10 flex flex-col justify-center z-10 border-r border-nautica-cyan/30 shadow-[10px_0_50px_rgba(0,0,0,0.5)]">
+            {/* LEFT PANEL */}
+            <div className="w-[450px] h-full glass-panel p-10 flex flex-col justify-center z-10 border-r border-nautica-cyan/30 bg-[#050a14]/90 backdrop-blur-xl">
                 <h2 className="text-3xl font-mono text-white mb-2 flex items-center gap-3"><Activity className="text-nautica-cyan" /> Mission Control</h2>
                 <p className="text-gray-400 text-sm mb-8">Define voyage parameters for real-time risk underwriting.</p>
 
                 <label className="text-nautica-cyan font-mono text-sm mb-2">VESSEL CLASSIFICATION</label>
-                <select className="bg-nautica-800 text-white p-3 rounded border border-gray-700 mb-6 font-mono focus:border-nautica-cyan outline-none transition-colors">
+                <select className="bg-nautica-800 text-white p-3 rounded border border-gray-700 mb-6 font-mono outline-none cursor-pointer hover:border-nautica-cyan">
                     <option>Poseidon Glory (Tanker)</option>
                     <option>Evergreen Ace (Container)</option>
                     <option>Sea Spirit (Bulk Carrier)</option>
@@ -195,31 +200,24 @@ export default function MissionControl() {
                 <div className="grid grid-cols-2 gap-4 mb-6">
                     <div>
                         <label className="text-nautica-cyan font-mono text-sm mb-2 block">START POINT</label>
-                        <select value={startName} onChange={(e) => setStartName(e.target.value)} className="w-full bg-nautica-800 text-white p-3 rounded border border-gray-700 font-mono focus:border-nautica-cyan outline-none text-xs">
+                        <select value={startName} onChange={(e) => setStartName(e.target.value)} className="w-full bg-nautica-800 text-white p-3 rounded border border-gray-700 font-mono outline-none text-xs cursor-pointer hover:border-nautica-cyan">
                             {Object.keys(PORTS).map(port => <option key={`start-${port}`} value={port}>{port}</option>)}
                         </select>
                     </div>
                     <div>
                         <label className="text-nautica-cyan font-mono text-sm mb-2 block">END POINT</label>
-                        <select value={endName} onChange={(e) => setEndName(e.target.value)} className="w-full bg-nautica-800 text-white p-3 rounded border border-gray-700 font-mono focus:border-nautica-cyan outline-none text-xs">
+                        <select value={endName} onChange={(e) => setEndName(e.target.value)} className="w-full bg-nautica-800 text-white p-3 rounded border border-gray-700 font-mono outline-none text-xs cursor-pointer hover:border-nautica-cyan">
                             {Object.keys(PORTS).map(port => <option key={`end-${port}`} value={port}>{port}</option>)}
                         </select>
                     </div>
                 </div>
 
-                {/* Updated Dynamic Slider */}
                 <div className="flex justify-between items-end mb-2">
                     <label className="text-nautica-cyan font-mono text-sm">CARGO VALUE</label>
                     <span className="text-white font-mono font-bold">${cargoValue}M</span>
                 </div>
-                <input
-                    type="range" min="10" max="500"
-                    value={cargoValue}
-                    onChange={(e) => setCargoValue(e.target.value)}
-                    className="mb-10 w-full accent-nautica-cyan cursor-pointer"
-                />
+                <input type="range" min="10" max="500" value={cargoValue} onChange={(e) => setCargoValue(e.target.value)} className="mb-10 w-full accent-nautica-cyan cursor-pointer" />
 
-                {/* Action Buttons */}
                 {!basePrice && !calculating && (
                     <button onClick={handleCalculate} className="bg-white text-black font-bold py-4 rounded hover:bg-nautica-cyan transition-colors shadow-[0_0_15px_rgba(255,255,255,0.2)]">
                         CALCULATE QUOTE
@@ -239,12 +237,7 @@ export default function MissionControl() {
                         <div className="text-nautica-red text-xs mb-6 flex items-center gap-2 font-mono">
                             <ShieldAlert size={16} /> ⚠️ Subject to Real-Time Adjustments.
                         </div>
-
-                        {/* Pass route data forward to the World Demo page */}
-                        <button
-                            onClick={() => navigate('/world', { state: { route: endName, basePrice } })}
-                            className="w-full bg-nautica-cyan text-black font-bold py-4 rounded hover:bg-white transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] flex justify-center items-center gap-2"
-                        >
+                        <button onClick={() => navigate('/world', { state: { route: endName, basePrice } })} className="w-full bg-nautica-cyan text-black font-bold py-4 rounded hover:bg-white transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] flex justify-center items-center gap-2">
                             <Navigation size={18} /> LAUNCH LIVE MONITORING
                         </button>
                     </motion.div>
@@ -252,25 +245,24 @@ export default function MissionControl() {
             </div>
 
             {/* RIGHT PANEL: Live 3D Holographic Globe */}
-            <div className="flex-1 h-full relative overflow-hidden bg-black flex items-center justify-center cursor-move">
+            <div className="flex-1 h-full relative overflow-hidden bg-[#02050a] flex items-center justify-center cursor-move">
 
-                {/* Subtle background glow */}
-                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] bg-nautica-cyan/10 rounded-full blur-[120px] pointer-events-none"></div>
+                {/* Background Radial Glow */}
+                <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-nautica-cyan/5 rounded-full blur-[150px] pointer-events-none"></div>
 
-                <Canvas camera={{ position: [0, 0, 5], fov: 50 }}>
-                    <ambientLight intensity={0.2} />
-                    <pointLight position={[10, 10, 10]} intensity={1.5} color="#00f0ff" />
-
-                    <HolographicGlobe
-                        startPoint={PORTS[startName]}
-                        endPoint={PORTS[endName]}
-                    />
+                <Canvas camera={{ position: [0, 0, 5], fov: 45 }}>
+                    <ambientLight intensity={1.5} />
+                    {/* We wrap the globe in suspense because textures take a fraction of a second to download */}
+                    <Suspense fallback={null}>
+                        <TexturedGlobe startPoint={PORTS[startName]} endPoint={PORTS[endName]} />
+                    </Suspense>
                 </Canvas>
 
-                {/* Overlay UI on the Map side */}
-                <div className="absolute bottom-8 right-8 text-right font-mono text-nautica-cyan/50 text-sm pointer-events-none">
+                {/* Overlay UI */}
+                <div className="absolute top-8 right-8 text-right font-mono text-nautica-cyan/50 text-sm pointer-events-none bg-black/40 p-4 rounded border border-nautica-cyan/10">
                     <div>ORBITAL TRACKING: <span className="text-white">ACTIVE</span></div>
                     <div>SATELLITE LINK: <span className="text-green-400">SECURE</span></div>
+                    <div className="text-xs mt-2 text-gray-500">ML_MODEL: XGB_UBJ_V2</div>
                 </div>
             </div>
         </motion.div>
