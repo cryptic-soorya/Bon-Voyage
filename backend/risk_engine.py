@@ -10,7 +10,7 @@ except Exception as e:
     xgb = None
 # -------------------------
 
-class NeuralRiskEngine:  # <--- MAKE SURE THIS LINE EXISTS AND IS NOT INDENTED
+class NeuralRiskEngine:
     def __init__(self):
         self.loaded = False
         try:

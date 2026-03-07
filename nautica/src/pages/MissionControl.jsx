@@ -237,7 +237,7 @@ export default function MissionControl() {
                         <div className="text-nautica-red text-xs mb-6 flex items-center gap-2 font-mono">
                             <ShieldAlert size={16} /> ⚠️ Subject to Real-Time Adjustments.
                         </div>
-                        <button onClick={() => navigate('/world', { state: { route: endName, basePrice } })} className="w-full bg-nautica-cyan text-black font-bold py-4 rounded hover:bg-white transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] flex justify-center items-center gap-2">
+                        <button onClick={() => navigate('/dashboard', { state: { route: endName, basePrice, startPort: startName, endPort: endName, cargoValue } })} className="w-full bg-nautica-cyan text-black font-bold py-4 rounded hover:bg-white transition-all shadow-[0_0_20px_rgba(0,240,255,0.4)] flex justify-center items-center gap-2">
                             <Navigation size={18} /> LAUNCH LIVE MONITORING
                         </button>
                     </motion.div>

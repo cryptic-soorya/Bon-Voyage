@@ -7,6 +7,7 @@ import Landing from './pages/Landing';
 import MissionControl from './pages/MissionControl';
 import HolographicWorld from './pages/HolographicWorld';
 import RiskDashboard from './components/RiskDashboard';
+import DashboardPage from './pages/Dashboard';
 
 export default function App() {
   return (
@@ -32,7 +33,8 @@ export default function App() {
 
             {/* Other pages */}
             <Route path="/control" element={<MissionControl />} />
-            <Route path="/world" element={<HolographicWorld />} />
+            <Route path="/dashboard" element={<DashboardPage />} />
+            <Route path="/dashboard" element={<DashboardPage />} />
 
             {/* Your working WebSocket Dashboard */}
             <Route path="/dashboard" element={<RiskDashboard />} />
