@@ -1,64 +1,139 @@
+import os
 import pickle
 import numpy as np
-import os
 
-# --- SAFE IMPORT BLOCK ---
+# XGBoost is optional — graceful fallback if not installed
 try:
     import xgboost as xgb
-except Exception as e: 
-    print(f"⚠️ XGBoost Library Missing or Broken: {e}")
-    xgb = None
-# -------------------------
+    XGB_AVAILABLE = True
+except ImportError:
+    XGB_AVAILABLE = False
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 class NeuralRiskEngine:
     def __init__(self):
-        self.loaded = False
+        print("🧠 Attempting to load Neural Artifacts...")
+        self.judge = None    # XGBoost risk scorer
+        self.scout = None    # Anomaly detector
+        self.scaler = None   # Feature scaler
+        self.mode = "SIMULATION"
+
         try:
-            print("🧠 Attempting to load Neural Artifacts...")
-            base_path = os.path.dirname(__file__)
-            
-            with open(os.path.join(base_path, "models/scaler.pkl"), "rb") as f:
+            # Load scaler
+            scaler_path = os.path.join(BASE_DIR, "scaler.pkl")
+            with open(scaler_path, "rb") as f:
                 self.scaler = pickle.load(f)
-            
-            with open(os.path.join(base_path, "models/scout_model.pkl"), "rb") as f:
+
+            # Load anomaly scout
+            scout_path = os.path.join(BASE_DIR, "scout_model.pkl")
+            with open(scout_path, "rb") as f:
                 self.scout = pickle.load(f)
-            
-            if xgb:
+
+            # Load XGBoost judge
+            if XGB_AVAILABLE:
+                judge_path = os.path.join(BASE_DIR, "judge_model.ubj")
                 self.judge = xgb.Booster()
-                self.judge.load_model(os.path.join(base_path, "models/judge_model.ubj"))
-                self.loaded = True
-                print("✅ SYSTEMS ONLINE: Models Loaded Successfully.")
-            else:
-                print("⚠️ XGBoost missing. Running in Simulation Mode.")
+                self.judge.load_model(judge_path)
+
+            self.mode = "NEURAL"
+            print("✅ SYSTEMS ONLINE: Models Loaded Successfully.")
 
         except Exception as e:
-            print(f"⚠️ MODEL LOAD FAILED: {e}")
-            self.loaded = False
+            print(f"⚠️  Model load failed: {e}. Running in SIMULATION mode.")
+            self.mode = "SIMULATION"
 
-    def analyze(self, speed, course):
-        if self.loaded:
-            # REAL MODE
-            input_vector = np.array([[speed, course, 0, 0]]) 
-            scaled = self.scaler.transform(input_vector)
-            
-            scout_verdict = self.scout.predict(scaled)[0]
-            is_anomaly = True if scout_verdict == -1 else False
-            
-            dmatrix = xgb.DMatrix(scaled)
-            risk = self.judge.predict(dmatrix)[0]
-            risk = max(0, min(100, risk * 10)) # Scaling tweak
+    def _build_features(self, speed: float, course: float) -> np.ndarray:
+        """
+        Build a feature vector from speed + course.
+        Derives extra signals to match typical maritime training features.
+        """
+        speed_x = speed * np.cos(np.radians(course))
+        speed_y = speed * np.sin(np.radians(course))
+        course_sin = np.sin(np.radians(course))
+        course_cos = np.cos(np.radians(course))
+
+        # Feature order must match training — adjust if needed
+        features = np.array([[
+            speed,        # raw speed
+            course,       # raw course
+            speed_x,      # speed component X
+            speed_y,      # speed component Y
+            course_sin,   # course sine
+            course_cos,   # course cosine
+        ]], dtype=np.float32)
+
+        return features
+
+    def analyze(self, speed: float, course: float) -> dict:
+        """
+        Main entry point. Returns:
+          {
+            "risk_score": float (0–100),
+            "is_anomaly": bool,
+            "engine_mode": str
+          }
+        """
+        if self.mode == "SIMULATION" or self.scaler is None:
+            return self._simulate(speed, course)
+
+        try:
+            features = self._build_features(speed, course)
+
+            # Scale features
+            scaled = self.scaler.transform(features)
+
+            # Anomaly detection
+            is_anomaly = False
+            if self.scout is not None:
+                prediction = self.scout.predict(scaled)
+                is_anomaly = bool(prediction[0] == -1)  # IsolationForest: -1 = anomaly
+
+            # Risk scoring
+            risk_score = 50.0  # fallback
+            if self.judge is not None:
+                dmatrix = xgb.DMatrix(scaled)
+                raw = self.judge.predict(dmatrix)
+                val = float(raw[0])
+                # Normalize to 0–100 if model outputs probability (0–1)
+                risk_score = round(val * 100 if val <= 1.0 else min(val, 100.0), 2)
+
+            # Boost score if anomaly detected
+            if is_anomaly:
+                risk_score = min(100.0, risk_score + 25.0)
 
             return {
-                "risk_score": int(risk),
+                "risk_score": risk_score,
                 "is_anomaly": is_anomaly,
                 "engine_mode": "NEURAL"
             }
-        else:
-            # SIMULATION MODE
-            risk = 10
-            if speed > 16: risk += 50
-            return {
-                "risk_score": int(risk),
-                "is_anomaly": False,
-                "engine_mode": "SIMULATION"
-            }
+
+        except Exception as e:
+            print(f"⚠️  Inference error: {e}. Falling back to simulation.")
+            return self._simulate(speed, course)
+
+    def _simulate(self, speed: float, course: float) -> dict:
+        """Deterministic simulation fallback — no randomness, backend controls it."""
+        # Higher speed + erratic course = higher risk
+        speed_risk = min(speed / 30.0, 1.0) * 40
+        course_risk = abs(np.sin(np.radians(course * 3))) * 30
+        base_risk = round(speed_risk + course_risk + 10, 2)
+        base_risk = min(base_risk, 100.0)
+        is_anomaly = base_risk > 75
+
+        return {
+            "risk_score": base_risk,
+            "is_anomaly": is_anomaly,
+            "engine_mode": "SIMULATION"
+        }
+
+    # ── Legacy compatibility ──────────────────────────────────────
+    def evaluate_voyage(self, telemetry: dict) -> dict:
+        """Backward-compat wrapper for old main.py calls."""
+        speed = telemetry.get("sog", 15.0)
+        course = telemetry.get("course", 180.0)
+        result = self.analyze(speed=speed, course=course)
+        return {
+            "risk_score": result["risk_score"],
+            "is_anomaly": result["is_anomaly"],
+        }

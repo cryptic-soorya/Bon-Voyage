@@ -380,7 +380,7 @@ function Panel({ children, style = {} }) {
 
 
 /* ─── SIDEBAR ────────────────────────────────────────────────────── */
-function Sidebar({ sel, config, onClose, onSelectRoute }) {
+function Sidebar({ sel, config, telemetry, onClose, onSelectRoute }) {
     if (!sel) return null;
     const isShip = sel.type === "ship", isAlt = sel.variant === "alt";
     const dist = haversineNm(config.origin.lat, config.origin.lon, config.destination.lat, config.destination.lon);
@@ -642,7 +642,7 @@ function Dashboard({ config, setConfig }) {
                     SEND VOYAGE RISK REPORT →
                 </button>
             </div>
-            {sel && <Sidebar sel={sel} config={config} onClose={() => setSel(null)} onSelectRoute={v => { setSelRoute(v); setSel(null); }} />}
+            {sel && <Sidebar sel={sel} config={config} telemetry={telemetry} onClose={() => setSel(null)} onSelectRoute={v => { setSelRoute(v); setSel(null); }} />}
             {modal && <ConfirmModal config={config} onClose={() => setModal(false)} />}
         </div>
     );
@@ -650,11 +650,24 @@ function Dashboard({ config, setConfig }) {
 
 /* ─── ROOT ───────────────────────────────────────────────────────── */
 
+/* ─── ROOT ───────────────────────────────────────────────────────── */
+import { useLocation } from 'react-router-dom';
+
 export default function App() {
+    const location = useLocation();
+    const state = location.state || {};
+
+    // Map MissionControl port names to Dashboard PORTS objects
+    const findPort = (name) => {
+        if (!name) return null;
+        const clean = name.split(",")[0].trim(); // "Shanghai, CN (Asia)" → "Shanghai"
+        return PORTS.find(p => p.name.toLowerCase() === clean.toLowerCase()) || null;
+    };
+
     const [cfg, setCfg] = useState({
         vessel: VESSELS[0],
-        origin: PORTS[0],
-        destination: PORTS[1],
+        origin: findPort(state.startPort) || PORTS[0],
+        destination: findPort(state.endPort) || PORTS[1],
         duration: 30,
         cargo: CARGO[0]
     });
