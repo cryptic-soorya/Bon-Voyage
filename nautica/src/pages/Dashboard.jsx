@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from "react";
+import { useLocation } from "react-router-dom";
 import * as THREE from "three";
 
 /* ─── DESIGN TOKENS ──────────────────────────────────────────────── */
@@ -384,8 +385,15 @@ function Sidebar({ sel, config, telemetry, onClose, onSelectRoute }) {
     if (!sel) return null;
     const isShip = sel.type === "ship", isAlt = sel.variant === "alt";
     const dist = haversineNm(config.origin.lat, config.origin.lon, config.destination.lat, config.destination.lon);
-    const rs = isAlt ? 21 : 57;
-    const prem = isAlt ? Math.round(dist * 180 * 0.68) : dist * 180;
+    // Use live AI risk score — same number everywhere
+    const rs = telemetry ? telemetry.risk_score : (isAlt ? 21 : 57);
+    const altRs = telemetry ? Math.max(5, Math.round(telemetry.risk_score * 0.42)) : 21;
+    const displayRs = isAlt ? altRs : rs;
+    // Use backend risk to calculate premium dynamically
+    const riskMultiplier = (displayRs / 100) * 1.5;
+    const prem = isAlt
+        ? Math.round(dist * 180 * (1 - (rs - altRs) / 100))
+        : Math.round(dist * 180 * (1 + riskMultiplier));
     const WHY = ["Avoids Gulf of Aden piracy corridor", "Bypasses N. Atlantic storm belt", "Lower port congestion via waypoint", "Reduced geopolitical exposure"];
     return (
         <div style={{ position: "absolute", top: 0, right: 0, width: 340, height: "100%", background: "rgba(3,12,28,0.97)", borderLeft: `1px solid ${T.panelBord}`, backdropFilter: "blur(24px)", display: "flex", flexDirection: "column", zIndex: 30, animation: "sIn .26s ease" }}>
@@ -401,11 +409,11 @@ function Sidebar({ sel, config, telemetry, onClose, onSelectRoute }) {
                 <div style={{ padding: 15, background: "rgba(0,12,40,0.6)", border: `1px solid ${rCol(rs)}30`, borderRadius: 3 }}>
                     <SLabel>Risk Assessment</SLabel>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 10 }}>
-                        <span style={{ fontSize: 34, fontWeight: 700, color: rCol(rs), lineHeight: 1 }}>{rs}</span>
-                        <span style={{ fontSize: T.xs, color: rCol(rs), padding: "4px 9px", border: `1px solid ${rCol(rs)}`, letterSpacing: 2, fontWeight: 600 }}>{rLbl(rs)}</span>
+                        <span style={{ fontSize: 34, fontWeight: 700, color: rCol(displayRs), lineHeight: 1 }}>{displayRs}</span>
+                        <span style={{ fontSize: T.xs, color: rCol(displayRs), padding: "4px 9px", border: `1px solid ${rCol(displayRs)}`, letterSpacing: 2, fontWeight: 600 }}>{rLbl(displayRs)}</span>
                     </div>
                     <div style={{ height: 4, background: "rgba(255,255,255,0.08)", borderRadius: 2, overflow: "hidden" }}>
-                        <div style={{ height: "100%", width: `${rs}%`, background: `linear-gradient(90deg,#00e890,${rCol(rs)})`, transition: "width .8s" }} />
+                        <div style={{ height: "100%", width: `${displayRs}%`, background: `linear-gradient(90deg,#00e890,${rCol(displayRs)})`, transition: "width .8s" }} />
                     </div>
                 </div>
                 <div style={{ padding: 15, background: "rgba(0,60,180,0.07)", border: "1px solid rgba(56,200,240,0.22)", borderRadius: 3 }}>
@@ -431,6 +439,7 @@ function Sidebar({ sel, config, telemetry, onClose, onSelectRoute }) {
                     <InfoRow label="Weather Risk" value={isAlt ? "Low" : "Moderate"} accent={isAlt ? T.green : T.amber} />
                     <InfoRow label="Piracy Risk" value={isAlt ? "Low" : "High"} accent={isAlt ? T.green : T.red} noBorder />
                 </>}
+
                 {isAlt && !isShip && (
                     <div style={{ padding: 15, background: "rgba(0,232,144,0.04)", border: "1px solid rgba(0,232,144,0.22)", borderRadius: 3 }}>
                         <SLabel>Why This Route Is Cheaper</SLabel>
@@ -454,7 +463,6 @@ function Sidebar({ sel, config, telemetry, onClose, onSelectRoute }) {
         </div>
     );
 }
-
 /* ─── CONFIRM MODAL ──────────────────────────────────────────────── */
 function ConfirmModal({ config, onClose }) {
     const [sent, setSent] = useState(false);
@@ -494,20 +502,40 @@ function Dashboard({ config, setConfig }) {
     const [selRoute, setSelRoute] = useState("main");
     const [modal, setModal] = useState(false);
     const [hovRoute, setHovRoute] = useState(null);
-    // ── LIVE TELEMETRY FROM BACKEND ──────────────────────────────
-    const [telemetry, setTelemetry] = useState(null);
+    const [telemetry, setTelemetry] = useState(null);        // ← must be BEFORE
     const [wsStatus, setWsStatus] = useState("CONNECTING");
-
+    const [ghostAlert, setGhostAlert] = useState(false);
+    const [dismissedAnomaly, setDismissedAnomaly] = useState(false);
+    const prevReroute = useRef(false);
     const wsRef = useRef(null);
+    const [predictedPremium, setPredictedPremium] = useState(null);
+
     useEffect(() => {
         // Delay slightly to survive React StrictMode double-mount
         const timer = setTimeout(() => {
             if (wsRef.current) return; // already connected
             const ws = new WebSocket("ws://127.0.0.1:8000/ws");
             wsRef.current = ws;
-            ws.onopen = () => setWsStatus("LIVE");
+            ws.onopen = () => {
+                setWsStatus("LIVE");
+                // Tell backend which route we're on
+                ws.send(JSON.stringify({
+                    origin: config.origin.name,
+                    destination: config.destination.name,
+                }));
+            };
             ws.onmessage = (e) => {
-                try { setTelemetry(JSON.parse(e.data)); } catch { }
+                try {
+                    const data = JSON.parse(e.data);
+                    setTelemetry(data);
+                    if (data.is_anomaly && !dismissedAnomaly) setGhostAlert(true);
+                    // Follow AI route recommendation
+                    if (data.recommended_route && data.recommended_route !== prevReroute.current) {
+                        setSelRoute(data.recommended_route);
+                        prevReroute.current = data.recommended_route;
+                        console.log(`🔀 AI recommends: ${data.recommended_route.toUpperCase()} route`);
+                    }
+                } catch { }
             };
             ws.onerror = () => setWsStatus("ERROR");
             ws.onclose = () => { setWsStatus("OFFLINE"); wsRef.current = null; };
@@ -520,6 +548,27 @@ function Dashboard({ config, setConfig }) {
             }
         };
     }, []);
+
+    useEffect(() => {
+        if (!telemetry) return;
+        fetch("http://127.0.0.1:8000/predict", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                cargo_value_millions: 150,
+                start_port: config.origin.name,
+                end_port: config.destination.name,
+                sog: telemetry.speed,
+                wind_speed: telemetry.wind_speed ?? 12.0,
+                wave_height: telemetry.wave_height ?? 1.5,
+                distance_to_conflict: 300.0
+            })
+        })
+            .then(r => r.json())
+            .then(data => { if (data.final_premium) setPredictedPremium(data.final_premium); })
+            .catch(() => { });
+    }, [telemetry?.risk_score, config.origin.id, config.destination.id]);
+
     const dist = haversineNm(config.origin.lat, config.origin.lon, config.destination.lat, config.destination.lon);
     const prem = selRoute === "alt" ? Math.round(dist * 180 * 0.68) : dist * 180;
     const isAlt = selRoute === "alt";
@@ -591,29 +640,28 @@ function Dashboard({ config, setConfig }) {
                         )
                     })}
                 </Panel>
+
                 <Panel>
                     <SLabel>Live Telemetry</SLabel>
                     <InfoRow label="Speed" value={telemetry ? `${telemetry.speed} kn` : "—"} accent={telemetry ? T.cyan : T.dim} />
                     <InfoRow label="Risk Score" value={telemetry ? `${telemetry.risk_score}` : "—"} accent={telemetry ? rCol(telemetry.risk_score) : T.dim} />
-                    <InfoRow label="Engine Mode" value={telemetry?.engine_mode ?? "—"} accent={T.body} />
-                    <InfoRow label="AIS Alert" value={telemetry?.is_anomaly ? "⚠️ ANOMALY" : "NOMINAL"} accent={telemetry?.is_anomaly ? T.red : T.green} noBorder />
-                    {telemetry?.message && (
-                        <div style={{ marginTop: 8, fontSize: T.xs, color: T.dim, borderTop: `1px solid ${T.rowDiv}`, paddingTop: 6 }}>
-                            {telemetry.message}
-                        </div>
-                    )}
+                    <InfoRow label="Wind" value={telemetry ? `${telemetry.wind_speed} kn` : "—"} />
+                    <InfoRow label="Wave" value={telemetry ? `${telemetry.wave_height}m` : "—"} />
+                    <InfoRow label="Engine" value={telemetry?.engine_mode ?? "—"} accent={T.body} />
+                    <InfoRow label="AIS Status" value={telemetry?.is_anomaly ? "⚠️ ANOMALY" : "NOMINAL"} accent={telemetry?.is_anomaly ? T.red : T.green} noBorder />
                 </Panel>
                 <Panel>
-                    <SLabel>Live Telemetry</SLabel>
-                    <InfoRow label="Speed" value={telemetry ? `${telemetry.speed} kn` : "—"} accent={telemetry ? T.cyan : T.dim} />
-                    <InfoRow label="Risk Score" value={telemetry ? `${telemetry.risk_score}` : "—"} accent={telemetry ? rCol(telemetry.risk_score) : T.dim} />
-                    <InfoRow label="Engine Mode" value={telemetry?.engine_mode ?? "—"} accent={T.body} />
-                    <InfoRow label="AIS Alert" value={telemetry?.is_anomaly ? "⚠️ ANOMALY" : "NOMINAL"} accent={telemetry?.is_anomaly ? T.red : T.green} noBorder />
-                    {telemetry?.message && (
-                        <div style={{ marginTop: 8, fontSize: T.xs, color: T.dim, borderTop: `1px solid ${T.rowDiv}`, paddingTop: 6 }}>
-                            {telemetry.message}
-                        </div>
-                    )}
+                    <SLabel>AI Route Analysis</SLabel>
+                    <InfoRow label="Primary Risk" value={telemetry ? `${telemetry.main_route_risk}` : "—"} accent={telemetry ? rCol(telemetry.main_route_risk) : T.dim} />
+                    <InfoRow label="Worst Zone" value={telemetry?.main_worst_zone ?? "—"} accent={T.amber} />
+                    <InfoRow label="Alt Risk" value={telemetry ? `${telemetry.alt_route_risk}` : "—"} accent={telemetry ? rCol(telemetry.alt_route_risk) : T.dim} />
+                    <InfoRow label="Alt Worst" value={telemetry?.alt_worst_zone ?? "—"} accent={T.dim} />
+                    <InfoRow
+                        label="AI Decision"
+                        value={telemetry?.recommended_route === "alt" ? "⇢ ALT ROUTE" : "⇢ PRIMARY"}
+                        accent={telemetry?.recommended_route === "alt" ? T.green : T.cyan}
+                        noBorder
+                    />
                 </Panel>
                 <Panel>
                     <SLabel>Active Risk Zones</SLabel>
@@ -634,9 +682,8 @@ function Dashboard({ config, setConfig }) {
             <div style={{ position: "absolute", top: 68, left: "50%", transform: "translateX(-50%)", zIndex: 20, textAlign: "center", pointerEvents: "none" }}>
                 <Panel style={{ display: "inline-block", padding: "14px 30px", borderColor: isAlt ? "rgba(0,232,144,0.30)" : "rgba(56,200,240,0.28)", transition: "border-color .4s" }}>
                     <div style={{ fontSize: T.xs, letterSpacing: 4, color: T.label, marginBottom: 5, textTransform: "uppercase" }}>Estimated Voyage Insurance</div>
-                    <div style={{ fontSize: 36, fontWeight: 700, color: isAlt ? T.green : T.cyan, letterSpacing: -1, textShadow: `0 0 30px ${isAlt ? "rgba(0,232,144,0.25)" : "rgba(56,200,240,0.25)"}`, transition: "color .4s" }}>{fmtP(prem)}</div>
-                    <div style={{ fontSize: T.xs, color: isAlt ? "rgba(0,232,144,0.70)" : "rgba(56,200,240,0.65)", marginTop: 4, letterSpacing: 2 }}>
-                        {isAlt ? "ALTERNATE ROUTE · LOW RISK" : "PRIMARY ROUTE · MEDIUM RISK"}
+                    <div style={{ fontSize: 36, fontWeight: 700, color: isAlt ? T.green : T.cyan, letterSpacing: -1, textShadow: `0 0 30px ${isAlt ? "rgba(0,232,144,0.25)" : "rgba(56,200,240,0.25)"}`, transition: "color .4s" }}>
+                        {predictedPremium ? fmtP(isAlt ? Math.round(predictedPremium * 0.68) : predictedPremium) : fmtP(prem)}
                     </div>
                     {telemetry && (
                         <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${T.rowDiv}`, fontSize: T.xs, color: rCol(telemetry.risk_score), letterSpacing: 2, fontWeight: 600, transition: "color 0.5s" }}>
@@ -675,9 +722,6 @@ function Dashboard({ config, setConfig }) {
 }
 
 /* ─── ROOT ───────────────────────────────────────────────────────── */
-
-/* ─── ROOT ───────────────────────────────────────────────────────── */
-import { useLocation } from 'react-router-dom';
 
 export default function App() {
     const location = useLocation();

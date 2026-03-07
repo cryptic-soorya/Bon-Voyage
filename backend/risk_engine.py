@@ -21,18 +21,18 @@ class NeuralRiskEngine:
 
         try:
             # Load scaler
-            scaler_path = os.path.join(BASE_DIR, "scaler.pkl")
+            scaler_path = os.path.join(BASE_DIR, "models", "scaler.pkl")
             with open(scaler_path, "rb") as f:
                 self.scaler = pickle.load(f)
 
             # Load anomaly scout
-            scout_path = os.path.join(BASE_DIR, "scout_model.pkl")
+            scout_path = os.path.join(BASE_DIR, "models", "scout_model.pkl")
             with open(scout_path, "rb") as f:
                 self.scout = pickle.load(f)
 
             # Load XGBoost judge
             if XGB_AVAILABLE:
-                judge_path = os.path.join(BASE_DIR, "judge_model.ubj")
+                judge_path = os.path.join(BASE_DIR, "models", "judge_model.ubj")
                 self.judge = xgb.Booster()
                 self.judge.load_model(judge_path)
 
