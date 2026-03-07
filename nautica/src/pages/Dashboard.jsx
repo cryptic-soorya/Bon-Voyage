@@ -543,7 +543,7 @@ function Dashboard({ config, setConfig }) {
                         <div style={{ fontSize: T.sm, color: T.body, marginTop: 1 }}>{new Date().toUTCString().slice(17, 22)}</div>
                     </div>
                     <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                        <div style={{ width: 8, height: 8, borderRadius: "50%", background: T.green, boxShadow: `0 0 8px ${T.green}`, animation: "bl 2s infinite" }} />
+                        <div style={{ width: 8, height: 8, borderRadius: "50%", background: wsStatus === "LIVE" ? T.green : T.red, boxShadow: `0 0 8px ${wsStatus === "LIVE" ? T.green : T.red}`, animation: "bl 2s infinite" }} />
                         <style>{`@keyframes bl{0%,100%{opacity:1}50%{opacity:.3}}`}</style>
                         <span style={{ fontSize: T.xs, color: wsStatus === "LIVE" ? T.green : wsStatus === "ERROR" ? T.red : T.amber, letterSpacing: 2, fontWeight: 600 }}>{wsStatus}</span>
                     </div>
@@ -592,6 +592,30 @@ function Dashboard({ config, setConfig }) {
                     })}
                 </Panel>
                 <Panel>
+                    <SLabel>Live Telemetry</SLabel>
+                    <InfoRow label="Speed" value={telemetry ? `${telemetry.speed} kn` : "—"} accent={telemetry ? T.cyan : T.dim} />
+                    <InfoRow label="Risk Score" value={telemetry ? `${telemetry.risk_score}` : "—"} accent={telemetry ? rCol(telemetry.risk_score) : T.dim} />
+                    <InfoRow label="Engine Mode" value={telemetry?.engine_mode ?? "—"} accent={T.body} />
+                    <InfoRow label="AIS Alert" value={telemetry?.is_anomaly ? "⚠️ ANOMALY" : "NOMINAL"} accent={telemetry?.is_anomaly ? T.red : T.green} noBorder />
+                    {telemetry?.message && (
+                        <div style={{ marginTop: 8, fontSize: T.xs, color: T.dim, borderTop: `1px solid ${T.rowDiv}`, paddingTop: 6 }}>
+                            {telemetry.message}
+                        </div>
+                    )}
+                </Panel>
+                <Panel>
+                    <SLabel>Live Telemetry</SLabel>
+                    <InfoRow label="Speed" value={telemetry ? `${telemetry.speed} kn` : "—"} accent={telemetry ? T.cyan : T.dim} />
+                    <InfoRow label="Risk Score" value={telemetry ? `${telemetry.risk_score}` : "—"} accent={telemetry ? rCol(telemetry.risk_score) : T.dim} />
+                    <InfoRow label="Engine Mode" value={telemetry?.engine_mode ?? "—"} accent={T.body} />
+                    <InfoRow label="AIS Alert" value={telemetry?.is_anomaly ? "⚠️ ANOMALY" : "NOMINAL"} accent={telemetry?.is_anomaly ? T.red : T.green} noBorder />
+                    {telemetry?.message && (
+                        <div style={{ marginTop: 8, fontSize: T.xs, color: T.dim, borderTop: `1px solid ${T.rowDiv}`, paddingTop: 6 }}>
+                            {telemetry.message}
+                        </div>
+                    )}
+                </Panel>
+                <Panel>
                     <SLabel>Active Risk Zones</SLabel>
                     {RISK_ZONES.slice(0, 6).map(z => {
                         const c = rzCol(z);
@@ -611,12 +635,15 @@ function Dashboard({ config, setConfig }) {
                 <Panel style={{ display: "inline-block", padding: "14px 30px", borderColor: isAlt ? "rgba(0,232,144,0.30)" : "rgba(56,200,240,0.28)", transition: "border-color .4s" }}>
                     <div style={{ fontSize: T.xs, letterSpacing: 4, color: T.label, marginBottom: 5, textTransform: "uppercase" }}>Estimated Voyage Insurance</div>
                     <div style={{ fontSize: 36, fontWeight: 700, color: isAlt ? T.green : T.cyan, letterSpacing: -1, textShadow: `0 0 30px ${isAlt ? "rgba(0,232,144,0.25)" : "rgba(56,200,240,0.25)"}`, transition: "color .4s" }}>{fmtP(prem)}</div>
-                    <div style={{ fontSize: T.xs, color: isAlt ? "rgba(0,232,144,0.70)" : "rgba(56,200,240,0.65)", marginTop: 4, letterSpacing: 2 }}>{isAlt ? "ALTERNATE ROUTE · LOW RISK" : "PRIMARY ROUTE · MEDIUM RISK"}</div>
+                    <div style={{ fontSize: T.xs, color: isAlt ? "rgba(0,232,144,0.70)" : "rgba(56,200,240,0.65)", marginTop: 4, letterSpacing: 2 }}>
+                        {isAlt ? "ALTERNATE ROUTE · LOW RISK" : "PRIMARY ROUTE · MEDIUM RISK"}
+                    </div>
                     {telemetry && (
-                        <div style={{ marginTop: 8, fontSize: T.xs, color: rCol(telemetry.risk_score), letterSpacing: 2, fontWeight: 600 }}>
-                            LIVE AI RISK: {telemetry.risk_score} · {telemetry.is_anomaly ? "⚠️ ANOMALY DETECTED" : telemetry.message}
+                        <div style={{ marginTop: 8, paddingTop: 8, borderTop: `1px solid ${T.rowDiv}`, fontSize: T.xs, color: rCol(telemetry.risk_score), letterSpacing: 2, fontWeight: 600, transition: "color 0.5s" }}>
+                            LIVE AI RISK: {telemetry.risk_score} · {telemetry.is_anomaly ? "⚠️ ANOMALY" : telemetry.message}
                         </div>
                     )}
+
                 </Panel>
             </div>
             {selRoute !== "alt" && (
@@ -642,8 +669,7 @@ function Dashboard({ config, setConfig }) {
                     SEND VOYAGE RISK REPORT →
                 </button>
             </div>
-            {sel && <Sidebar sel={sel} config={config} telemetry={telemetry} onClose={() => setSel(null)} onSelectRoute={v => { setSelRoute(v); setSel(null); }} />}
-            {modal && <ConfirmModal config={config} onClose={() => setModal(false)} />}
+            {sel && <Sidebar sel={sel} config={config} telemetry={telemetry} onClose={() => setSel(null)} onSelectRoute={v => { setSelRoute(v); setSel(null); }} />}            {modal && <ConfirmModal config={config} onClose={() => setModal(false)} />}
         </div>
     );
 }

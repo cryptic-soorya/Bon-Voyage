@@ -87,7 +87,7 @@ class NeuralRiskEngine:
             is_anomaly = False
             if self.scout is not None:
                 prediction = self.scout.predict(scaled)
-                is_anomaly = bool(prediction[0] == -1)  # IsolationForest: -1 = anomaly
+                is_anomaly = bool(int(prediction[0]) == -1) # IsolationForest: -1 = anomaly
 
             # Risk scoring
             risk_score = 50.0  # fallback
@@ -119,7 +119,7 @@ class NeuralRiskEngine:
         course_risk = abs(np.sin(np.radians(course * 3))) * 30
         base_risk = round(speed_risk + course_risk + 10, 2)
         base_risk = min(base_risk, 100.0)
-        is_anomaly = base_risk > 75
+        is_anomaly = bool(base_risk > 75)
 
         return {
             "risk_score": base_risk,
