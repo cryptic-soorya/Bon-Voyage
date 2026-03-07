@@ -43,29 +43,22 @@ class NeuralRiskEngine:
             print(f"⚠️  Model load failed: {e}. Running in SIMULATION mode.")
             self.mode = "SIMULATION"
 
-    def _build_features(self, speed: float, course: float) -> np.ndarray:
+    def _build_features(self, speed: float, wave_height: float, wind_speed: float, lat: float) -> np.ndarray:
         """
-        Build a feature vector from speed + course.
-        Derives extra signals to match typical maritime training features.
+        Exact 4 features the scaler was trained on:
+        [speed, wave_height, wind_speed, lat]
         """
-        speed_x = speed * np.cos(np.radians(course))
-        speed_y = speed * np.sin(np.radians(course))
-        course_sin = np.sin(np.radians(course))
-        course_cos = np.cos(np.radians(course))
-
-        # Feature order must match training — adjust if needed
         features = np.array([[
-            speed,        # raw speed
-            course,       # raw course
-            speed_x,      # speed component X
-            speed_y,      # speed component Y
-            course_sin,   # course sine
-            course_cos,   # course cosine
+            speed,
+            wave_height,
+            wind_speed,
+            lat,
         ]], dtype=np.float32)
-
         return features
 
-    def analyze(self, speed: float, course: float) -> dict:
+    def analyze(self, speed: float, course: float = 180.0,
+                wind_speed: float = 12.0, wave_height: float = 1.5,
+                lat: float = 20.0) -> dict:
         """
         Main entry point. Returns:
           {
@@ -78,7 +71,7 @@ class NeuralRiskEngine:
             return self._simulate(speed, course)
 
         try:
-            features = self._build_features(speed, course)
+            features = self._build_features(speed, wave_height, wind_speed, lat)
 
             # Scale features
             scaled = self.scaler.transform(features)
@@ -87,7 +80,7 @@ class NeuralRiskEngine:
             is_anomaly = False
             if self.scout is not None:
                 prediction = self.scout.predict(scaled)
-                is_anomaly = bool(int(prediction[0]) == -1) # IsolationForest: -1 = anomaly
+                is_anomaly = bool(prediction[0] == -1)  # IsolationForest: -1 = anomaly
 
             # Risk scoring
             risk_score = 50.0  # fallback
@@ -119,7 +112,7 @@ class NeuralRiskEngine:
         course_risk = abs(np.sin(np.radians(course * 3))) * 30
         base_risk = round(speed_risk + course_risk + 10, 2)
         base_risk = min(base_risk, 100.0)
-        is_anomaly = bool(base_risk > 75)
+        is_anomaly = base_risk > 75
 
         return {
             "risk_score": base_risk,

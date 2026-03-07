@@ -139,7 +139,13 @@ async def score_route(waypoints: list, speed: float) -> dict:
         course = (lat + lon) % 360
 
         try:
-            analysis = ai_engine.analyze(speed=speed, course=course)
+            analysis = ai_engine.analyze(
+                speed=speed,
+                course=course,
+                wind_speed=wind,
+                wave_height=wave,
+                lat=20.0  # mid-route approximation
+            )
             wp_risk = float(analysis["risk_score"])
         except Exception:
             wp_risk = 50.0
@@ -176,7 +182,10 @@ class VoyageRequest(BaseModel):
 @app.post("/predict")
 async def calculate_risk(voyage: VoyageRequest):
     try:
-        analysis = ai_engine.analyze(speed=voyage.sog, course=180.0)
+        analysis = ai_engine.analyze(
+            speed=voyage.sog, course=0.0,
+            wind_speed=voyage.wind_speed, wave_height=voyage.wave_height, lat=0.0
+        )   
         base_premium = voyage.cargo_value_millions * 250
         ai_adjustment = base_premium * (float(analysis["risk_score"]) / 100 * 1.5)
         final_premium = base_premium + ai_adjustment
@@ -245,21 +254,27 @@ async def websocket_endpoint(websocket: WebSocket):
                     print(f"⚠️  Route rescore failed: {e}")
 
             # Live ship telemetry
+            # Live ship telemetry
+            wind = route_scores["main"]["avg_wind"]
+            wave = route_scores["main"]["avg_wave"]
+            
             try:
-                analysis = ai_engine.analyze(speed=speed, course=course)
+                analysis = ai_engine.analyze(
+                    speed=speed, course=course,
+                    wind_speed=wind, wave_height=wave,
+                    lat=20.0
+                )
             except Exception as e:
                 print(f"⚠️  AI error: {e}")
                 analysis = {"risk_score": 99, "is_anomaly": True, "engine_mode": "ERROR"}
 
-            risk        = round(float(analysis["risk_score"]), 2)
-            is_anomaly  = bool(analysis["is_anomaly"])
-            wind        = route_scores["main"]["avg_wind"]
-            wave        = route_scores["main"]["avg_wave"]
+            risk = round(float(analysis["risk_score"]), 2)
+            is_anomaly = bool(analysis["is_anomaly"])
 
             # AI decision: recommend alt if main route risk > 60
-            main_risk   = route_scores["main"]["avg_risk"]
-            alt_risk    = route_scores["alt"]["avg_risk"]
-            reroute     = bool(main_risk > 60 or is_anomaly)
+            main_risk = route_scores["main"]["avg_risk"]
+            alt_risk = route_scores["alt"]["avg_risk"]
+            reroute = bool(main_risk > 60 or is_anomaly)
             recommended = "alt" if reroute else "main"
 
             payload = {
@@ -293,6 +308,7 @@ async def websocket_endpoint(websocket: WebSocket):
         print("🟡 Frontend disconnected.")
     except Exception as e:
         print(f"🔴 WebSocket CRASHED: {repr(e)}")
+
 
 if __name__ == "__main__":
     import uvicorn
