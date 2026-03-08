@@ -8,6 +8,8 @@ import MissionControl from './pages/MissionControl';
 import HolographicWorld from './pages/HolographicWorld';
 import RiskDashboard from './components/RiskDashboard';
 import DashboardPage from './pages/Dashboard';
+import WeatherRouteAdvisor from './components/WeatherRouteAdvisor'; 
+
 
 export default function App() {
   return (
@@ -38,6 +40,7 @@ export default function App() {
 
             {/* Your working WebSocket Dashboard */}
             <Route path="/dashboard" element={<RiskDashboard />} />
+            <Route path="/weather" element={<WeatherRouteAdvisor />} />
           </Routes>
         </div>
 
